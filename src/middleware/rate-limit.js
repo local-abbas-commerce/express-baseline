@@ -36,25 +36,23 @@ function dropExpired(windows, now) {
   }
 }
 
-// Removes expired windows first, and only then the window that expires
-// soonest, so a counter that is still in force is kept while any expired one
-// remains.
+// Expired windows can make room; live windows must retain their counters.
+// If the map is still full, return the earliest expiry for a rejected key.
 function makeRoom(windows, now) {
   dropExpired(windows, now);
-  if (windows.size < MAX_KEYS) return;
-  let soonestKey = null;
+  if (windows.size < MAX_KEYS) return null;
   let soonestAt = Infinity;
-  for (const [key, window] of windows) {
-    if (window.resetAt < soonestAt) {
-      soonestAt = window.resetAt;
-      soonestKey = key;
-    }
+  for (const window of windows.values()) {
+    if (window.resetAt < soonestAt) soonestAt = window.resetAt;
   }
-  if (soonestKey !== null) windows.delete(soonestKey);
+  return soonestAt;
 }
 
 function openWindow(windows, key, now, windowMs) {
-  if (windows.size >= MAX_KEYS) makeRoom(windows, now);
+  if (windows.size >= MAX_KEYS) {
+    const retryAt = makeRoom(windows, now);
+    if (retryAt !== null) return { retryAt };
+  }
   const window = { count: 0, resetAt: now + windowMs };
   windows.set(key, window);
   return window;
@@ -83,6 +81,11 @@ export function makeLimiter({ max, windowMs, keyFn }) {
     let window = windows.get(key);
     if (window === undefined || window.resetAt <= now) {
       window = openWindow(windows, key, now, windowMs);
+    }
+    if (window.retryAt !== undefined) {
+      res.setHeader('Retry-After', String(secondsUntil(window.retryAt, now)));
+      sendError(res, 429, 'too_many_requests');
+      return;
     }
 
     window.count += 1;
@@ -121,6 +124,7 @@ export function makeFailureCounter({ max, windowMs }) {
       if (window === undefined || window.resetAt <= now) {
         window = openWindow(windows, key, now, windowMs);
       }
+      if (window.retryAt !== undefined) return secondsUntil(window.retryAt, now);
       if (window.count >= max) return secondsUntil(window.resetAt, now);
       window.count += 1;
       return 0;
