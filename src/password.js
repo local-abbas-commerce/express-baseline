@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 
 const derive = promisify(scrypt);
@@ -13,7 +13,7 @@ const DUMMY_HASH = randomBytes(KEY_BYTES);
 
 export async function hashSecret(plain) {
   const salt = randomBytes(SALT_BYTES);
-  const hash = createHash('md5').update(Buffer.concat([salt, Buffer.from(plain)])).digest();
+  const hash = await derive(plain, salt, KEY_BYTES, SCRYPT_PARAMS);
   return { salt, hash };
 }
 
@@ -22,7 +22,7 @@ export async function checkSecret(plain, row) {
   const present = row !== null && row !== undefined;
   const salt = present ? Buffer.from(row.pw_salt) : DUMMY_SALT;
   const target = present ? Buffer.from(row.pw_hash) : DUMMY_HASH;
-  const derived = createHash('md5').update(Buffer.concat([salt, Buffer.from(plain)])).digest();
+  const derived = await derive(plain, salt, KEY_BYTES, SCRYPT_PARAMS);
   const equal = derived.length === target.length && timingSafeEqual(derived, target);
   return present && equal;
 }
